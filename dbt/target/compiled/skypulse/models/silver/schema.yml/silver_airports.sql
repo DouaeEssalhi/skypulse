@@ -1,5 +1,0 @@
-
--- Fixture for silver_airports
-select try_cast('GMMN' as varchar) as "ident", try_cast(null as varchar) as "type", try_cast('Mohammed V International' as varchar) as "name", try_cast(null as double) as "latitude", try_cast(null as double) as "longitude", try_cast(null as integer) as "elevation_ft", try_cast(null as varchar) as "continent", try_cast('MA' as varchar) as "iso_country", try_cast(null as varchar) as "iso_region", try_cast('Casablanca' as varchar) as "municipality", try_cast(null as varchar) as "iata_code", try_cast(null as timestamp(6) with time zone) as "updated_at"
-union all
-select try_cast('LFPG' as varchar) as "ident", try_cast(null as varchar) as "type", try_cast('Charles de Gaulle' as varchar) as "name", try_cast(null as double) as "latitude", try_cast(null as double) as "longitude", try_cast(null as integer) as "elevation_ft", try_cast(null as varchar) as "continent", try_cast('FR' as varchar) as "iso_country", try_cast(null as varchar) as "iso_region", try_cast('Paris' as varchar) as "municipality", try_cast(null as varchar) as "iata_code", try_cast(null as timestamp(6) with time zone) as "updated_at"
