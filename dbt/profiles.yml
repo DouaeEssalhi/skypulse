@@ -1,0 +1,15 @@
+skypulse:
+  target: dev
+  outputs:
+    dev:
+      type: trino
+      method: none
+      user: dbt
+      host: "{{ env_var('TRINO_HOST', 'localhost') }}"
+      port: "{{ env_var('TRINO_PORT', '8080') | int }}"
+      database: iceberg          # Trino catalog
+      schema: silver             # default schema (models override with +schema)
+      threads: 4
+      http_scheme: http
+      session_properties:
+        query_max_run_time: 30m

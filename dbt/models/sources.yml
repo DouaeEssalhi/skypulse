@@ -1,0 +1,26 @@
+version: 2
+
+sources:
+  - name: bronze
+    description: >
+      Raw CDC change events appended by the Iceberg Kafka sink (one row per Debezium event).
+      __op = c/u/d/r (create/update/delete/snapshot read), __lsn = Postgres WAL position,
+      __source_ts_ms = commit time in Postgres, __deleted = 'true' for delete markers.
+    database: iceberg
+    schema: bronze
+    loaded_at_field: updated_at
+    freshness:
+      warn_after: {count: 15, period: minute}
+      error_after: {count: 60, period: minute}
+    tables:
+      - name: live_positions
+        description: Every position update of every aircraft (the full trajectory history).
+      - name: flights
+        description: Every version of every flight (AIRBORNE -> LANDED / LOST).
+      - name: airports
+        freshness: null
+      - name: airlines
+        freshness: null
+      - name: aircraft
+        freshness: null
+        description: Optional OpenSky aircraft metadata (only if LOAD_AIRCRAFT_DB=true).

@@ -85,3 +85,11 @@ def test_stale_aircraft_low_near_airport_counts_as_landed():
     tr.apply(*snap(100, state("e5", 100, 33.38, -7.60, 400.0, False)))
     [c] = tr.apply(*snap(1100, )).closed_flights
     assert c.status == "LANDED" and c.arrival_airport == "GMMN"
+
+
+def test_out_of_order_report_is_ignored():
+    tr = Tracker(INDEX)
+    tr.apply(*snap(200, state("f6", 200, 40.0, -3.0, 10000.0, False)))
+    cs = tr.apply(*snap(210, state("f6", 150, 49.01, 2.55, None, True)))   # older report
+    assert cs.upserts == [] and cs.closed_flights == []
+    assert "f6" in tr.open_flights

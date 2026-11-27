@@ -1,0 +1,8 @@
+*.sh text eol=lf
+*.py text eol=lf
+*.sql text eol=lf
+*.yml text eol=lf
+*.json text eol=lf
+*.properties text eol=lf
+*.config text eol=lf
+Dockerfile text eol=lf

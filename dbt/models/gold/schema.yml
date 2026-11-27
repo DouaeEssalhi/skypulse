@@ -1,0 +1,31 @@
+version: 2
+
+models:
+  - name: gold_traffic_hourly
+    description: Aircraft, reports, altitude and speed per hour and airspace region.
+    columns:
+      - name: hour_ts
+        data_tests: [not_null]
+      - name: aircraft
+        data_tests: [non_negative]
+  - name: gold_airport_daily
+    description: Departures / arrivals per airport and day.
+    columns:
+      - name: movements
+        data_tests: [non_negative]
+  - name: gold_route_daily
+    description: Completed flights per route and day, with a Morocco segment flag.
+  - name: gold_airline_daily
+    description: Flights, completion and average duration per airline and day.
+  - name: gold_morocco_daily
+    description: Daily Moroccan traffic summary (domestic, inbound, outbound, carriers).
+    columns:
+      - name: day
+        data_tests: [unique]
+  - name: gold_emergency_events
+    description: Emergency squawk events (7500 / 7600 / 7700).
+  - name: gold_kpi_periods
+    description: Headline KPIs over 1h / 6h / 24h / 7d / 30d / all-time windows.
+    columns:
+      - name: period
+        data_tests: [unique, not_null]

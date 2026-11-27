@@ -1,0 +1,79 @@
+version: 2
+
+models:
+  - name: silver_airports
+    description: Current airports (large + medium) from OurAirports.
+    columns:
+      - name: ident
+        data_tests: [unique, not_null]
+      - name: latitude
+        data_tests: [not_null]
+
+  - name: silver_airlines
+    description: Current airlines (OpenFlights), keyed by ICAO designator.
+    columns:
+      - name: icao_code
+        data_tests: [unique, not_null]
+
+  - name: silver_positions
+    description: Deduplicated trajectory history, one row per aircraft and report time.
+    data_tests:
+      - dbt_utils_unique_combination:
+          arguments:
+            columns: [icao24, position_ts]
+    columns:
+      - name: icao24
+        data_tests: [not_null]
+      - name: position_ts
+        data_tests: [not_null]
+      - name: region
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: ['Morocco', 'Europe', 'North Africa (other)', 'Atlantic / other']
+
+  - name: silver_flights
+    description: Current state of each flight, enriched with airline and airports.
+    columns:
+      - name: flight_id
+        data_tests: [unique, not_null]
+      - name: status
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: ['AIRBORNE', 'LANDED', 'LOST']
+      - name: observed_duration_min
+        data_tests:
+          - non_negative
+
+unit_tests:
+  - name: silver_flights_latest_cdc_version_wins
+    description: The most recent change (highest LSN) of a flight is kept; the airport join enriches it.
+    model: silver_flights
+    overrides:
+      macros:
+        is_incremental: false
+    given:
+      - input: source('bronze', 'flights')
+        rows:
+          - {flight_id: 1, icao24: "abc123", callsign: "RAM205  ", airline_icao: "RAM", status: "AIRBORNE",
+             departure_airport: "GMMN", arrival_airport: null, first_seen: "2026-11-27 10:00:00",
+             takeoff_at: "2026-11-27 10:00:00", landed_at: null, last_seen: "2026-11-27 10:00:00",
+             max_baro_altitude: null, __op: "c", __deleted: "false", __lsn: 100, __source_ts_ms: 1}
+          - {flight_id: 1, icao24: "abc123", callsign: "RAM205  ", airline_icao: "RAM", status: "LANDED",
+             departure_airport: "GMMN", arrival_airport: "LFPG", first_seen: "2026-11-27 10:00:00",
+             takeoff_at: "2026-11-27 10:00:00", landed_at: "2026-11-27 12:45:00", last_seen: "2026-11-27 12:45:00",
+             max_baro_altitude: 11000.0, __op: "u", __deleted: "false", __lsn: 200, __source_ts_ms: 2}
+      - input: ref('silver_airlines')
+        rows:
+          - {icao_code: "RAM", name: "Royal Air Maroc", country: "Morocco"}
+      - input: ref('silver_airports')
+        rows:
+          - {ident: "GMMN", name: "Mohammed V International", municipality: "Casablanca", iso_country: "MA"}
+          - {ident: "LFPG", name: "Charles de Gaulle", municipality: "Paris", iso_country: "FR"}
+    expect:
+      rows:
+        - {flight_id: 1, status: "LANDED", callsign: "RAM205", airline_name: "Royal Air Maroc",
+           route: "GMMN-LFPG", departure_country: "MA", arrival_city: "Paris",
+           observed_duration_min: 165, is_complete: true, max_altitude_ft: 36089}

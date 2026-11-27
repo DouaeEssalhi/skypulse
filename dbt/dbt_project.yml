@@ -1,0 +1,30 @@
+name: skypulse
+version: "1.0.0"
+config-version: 2
+profile: skypulse
+
+model-paths: ["models"]
+macro-paths: ["macros"]
+test-paths: ["tests"]
+analysis-paths: ["analyses"]
+target-path: target
+clean-targets: [target, dbt_packages]
+
+vars:
+  # Period used by the parameterised analyses (dbt compile --vars '{start_ts: ..., end_ts: ...}')
+  start_ts: "2000-01-01 00:00:00"
+  end_ts: "2100-01-01 00:00:00"
+  # Look-back window re-processed by incremental models (late / out-of-order CDC events)
+  incremental_lookback_hours: 2
+
+models:
+  skypulse:
+    +on_table_exists: replace
+    silver:
+      +schema: silver
+      +properties:
+        format: "'PARQUET'"
+    gold:
+      +schema: gold
+      +properties:
+        format: "'PARQUET'"

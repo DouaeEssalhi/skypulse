@@ -92,8 +92,10 @@ class Tracker:
                 continue
             seen.add(s.icao24)
             prev = self.known.get(s.icao24)
-            if prev is not None and prev.last_contact == s.last_contact:
-                continue  # nothing new for this aircraft -> no write, no CDC event
+            if prev is not None and s.last_contact <= prev.last_contact:
+                # nothing new (same report) or an out-of-order/stale report: ignoring it keeps
+                # event time monotonic per aircraft (no landing before takeoff) -> no write
+                continue
             cs.upserts.append(s)
             self.known[s.icao24] = s
             flight = self.open_flights.get(s.icao24)

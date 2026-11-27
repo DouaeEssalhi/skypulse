@@ -81,6 +81,55 @@ x-connect: &connect
     timeout: 5s
     retries: 60
 
+x-airflow: &airflow
+  image: skypulse/airflow:3.4.0
+  build: ./airflow
+  restart: unless-stopped
+  networks: [skypulse]
+  env_file: .env
+  environment: &airflow-env
+    AIRFLOW__CORE__EXECUTOR: CeleryExecutor
+    AIRFLOW__CORE__AUTH_MANAGER: airflow.providers.fab.auth_manager.fab_auth_manager.FabAuthManager
+    AIRFLOW__DATABASE__SQL_ALCHEMY_CONN: postgresql+psycopg2://airflow:airflow@airflow-db/airflow
+    AIRFLOW__CELERY__RESULT_BACKEND: db+postgresql://airflow:airflow@airflow-db/airflow
+    AIRFLOW__CELERY__BROKER_URL: redis://redis:6379/0
+    AIRFLOW__CORE__EXECUTION_API_SERVER_URL: http://airflow-apiserver:8080/execution/
+    AIRFLOW__API_AUTH__JWT_SECRET: ${AIRFLOW_JWT_SECRET}
+    AIRFLOW__API__SECRET_KEY: ${AIRFLOW_JWT_SECRET}
+    AIRFLOW__CORE__FERNET_KEY: ""
+    AIRFLOW__CORE__DAGS_ARE_PAUSED_AT_CREATION: "false"
+    AIRFLOW__CORE__LOAD_EXAMPLES: "false"
+    AIRFLOW__SCHEDULER__ENABLE_HEALTH_CHECK: "true"
+    AIRFLOW__DAG_PROCESSOR__REFRESH_INTERVAL: "30"
+    TRINO_HOST: trino
+    CONNECT_URL: http://connect1:8083
+    PG_HOST: pg-primary
+    DBT_PROJECT_DIR: /opt/airflow/dbt
+    REPORTS_DIR: /opt/airflow/reports
+  volumes:
+    - ./airflow/dags:/opt/airflow/dags
+    - ./airflow/tests:/opt/airflow/tests
+    - ./dbt:/opt/airflow/dbt
+    - ./reports:/opt/airflow/reports
+    - airflow-logs:/opt/airflow/logs
+  user: "50000:0"
+  depends_on: &airflow-deps
+    airflow-db: { condition: service_healthy }
+    redis: { condition: service_healthy }
+
+x-airflow-worker: &airflow-worker
+  <<: *airflow
+  command: celery worker
+  mem_limit: 2g
+  healthcheck:
+    test: ["CMD-SHELL", "celery --app airflow.providers.celery.executors.celery_executor.app inspect ping -d celery@$${HOSTNAME} || exit 1"]
+    interval: 30s
+    timeout: 10s
+    retries: 5
+  depends_on:
+    <<: *airflow-deps
+    airflow-init: { condition: service_completed_successfully }
+
 x-trino-worker: &trino-worker
   image: trinodb/trino:476
   restart: unless-stopped
@@ -355,6 +404,86 @@ services:
   trino-worker2:
     <<: *trino-worker
 
+  # ------------------------------------- Airflow 3 (Celery executor, 2 workers)
+  airflow-db:
+    image: postgres:17
+    restart: unless-stopped
+    networks: [skypulse]
+    mem_limit: 512m
+    environment: { POSTGRES_USER: airflow, POSTGRES_PASSWORD: airflow, POSTGRES_DB: airflow }
+    volumes: [airflow-db:/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U airflow -d airflow"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+
+  redis:
+    image: redis:7.4-alpine
+    restart: unless-stopped
+    networks: [skypulse]
+    mem_limit: 256m
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+
+  airflow-init:
+    <<: *airflow
+    restart: "no"
+    entrypoint: /bin/bash
+    command: ["-c", "mkdir -p /opt/airflow/logs && chown -R 50000:0 /opt/airflow/logs /opt/airflow/reports && exec /entrypoint airflow version"]
+    environment:
+      <<: *airflow-env
+      _AIRFLOW_DB_MIGRATE: "true"
+      _AIRFLOW_WWW_USER_CREATE: "true"
+      _AIRFLOW_WWW_USER_USERNAME: ${AIRFLOW_ADMIN_USER}
+      _AIRFLOW_WWW_USER_PASSWORD: ${AIRFLOW_ADMIN_PASSWORD}
+    user: "0:0"
+
+  airflow-apiserver:
+    <<: *airflow
+    command: api-server
+    mem_limit: 1536m
+    ports: ["8088:8080"]
+    healthcheck:
+      test: ["CMD", "curl", "--fail", "http://localhost:8080/api/v2/version"]
+      interval: 15s
+      timeout: 10s
+      retries: 10
+    depends_on:
+      <<: *airflow-deps
+      airflow-init: { condition: service_completed_successfully }
+
+  airflow-scheduler:
+    <<: *airflow
+    command: scheduler
+    mem_limit: 1g
+    healthcheck:
+      test: ["CMD", "curl", "--fail", "http://localhost:8974/health"]
+      interval: 15s
+      timeout: 10s
+      retries: 10
+    depends_on:
+      <<: *airflow-deps
+      airflow-init: { condition: service_completed_successfully }
+
+  airflow-dag-processor:
+    <<: *airflow
+    command: dag-processor
+    mem_limit: 1g
+    depends_on:
+      <<: *airflow-deps
+      airflow-init: { condition: service_completed_successfully }
+
+  airflow-worker1:
+    <<: *airflow-worker
+    hostname: airflow-worker1
+  airflow-worker2:
+    <<: *airflow-worker
+    hostname: airflow-worker2
+
 networks:
   skypulse:
     name: skypulse
@@ -373,3 +502,5 @@ volumes:
   minio2-d2:
   minio3-d1:
   minio3-d2:
+  airflow-db:
+  airflow-logs:
