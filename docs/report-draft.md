@@ -117,8 +117,8 @@ cached view of its log, and that a change stream can rebuild derived views
 | Hop | Encoding | Reason |
 |---|---|---|
 | OpenSky → poller | JSON (REST) | API format; archived raw as gzip JSON for replay |
-| Debezium → Kafka | **Avro** (binary), schemas in the Apicurio registry (default). Switchable to JSON with an embedded schema via `CDC_ENCODING=json`. | Avro sends only the field values plus a schema id; the schema is stored once in the registry (10 schemas: key + value per topic). JSON repeats field names and the whole schema in every message. The registry gives writer's/reader's schema resolution and compatibility checks when a column is added (*DDIA* ch. 4, "Avro", "The writer's schema and the reader's schema"). `[TODO: your scripts/measure-encoding.sh results, Avro vs JSON]` |
-| Lakehouse | Parquet + zstd | Columnar layout: queries read only the columns they need. Per-column encodings (dictionary, RLE) and min/max statistics allow skipping data (*DDIA* ch. 3, "Column-Oriented Storage"). `[TODO: Bronze Parquet size vs. Kafka JSON bytes for the same events]` |
+| Debezium → Kafka | **Avro** (binary), schemas in the Apicurio registry (default). Switchable to JSON with an embedded schema via `CDC_ENCODING=json`. | Avro sends only the field values plus a schema id; the schema is stored once in the registry (10 schemas: key + value per topic). JSON repeats field names and the whole schema in every message. The registry gives writer's/reader's schema resolution and compatibility checks when a column is added (*DDIA* ch. 4, "Avro", "The writer's schema and the reader's schema"). |
+| Lakehouse | Parquet + zstd | Columnar layout: queries read only the columns they need. Per-column encodings (dictionary, RLE) and min/max statistics allow skipping data (*DDIA* ch. 3, "Column-Oriented Storage"). |
 
 Schema evolution: the registry versions each topic's schema, and the sink setting
 `evolve-schema-enabled` adds new columns to Iceberg tables automatically (Iceberg tracks
