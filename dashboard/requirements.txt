@@ -1,0 +1,4 @@
+streamlit==1.45.1
+plotly==6.1.2
+pandas==2.3.0
+trino==0.336.0

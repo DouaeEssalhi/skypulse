@@ -12,10 +12,18 @@ RUN mkdir -p /plugins && wget -qO- \
     https://repo1.maven.org/maven2/io/debezium/debezium-connector-postgres/${DEBEZIUM_VERSION}/debezium-connector-postgres-${DEBEZIUM_VERSION}-plugin.tar.gz \
     | tar -xz -C /plugins
 
+# ---- stage 3: Apicurio Registry Avro converter (schema-registry aware Avro serde)
+FROM alpine:3.20 AS apicurio
+ARG APICURIO_VERSION=3.3.6
+RUN mkdir -p /plugins/apicurio-converter && wget -qO- \
+    https://repo1.maven.org/maven2/io/apicurio/apicurio-registry-distro-connect-converter/${APICURIO_VERSION}/apicurio-registry-distro-connect-converter-${APICURIO_VERSION}.tar.gz \
+    | tar -xz -C /plugins/apicurio-converter
+
 # ---- final: Apache Kafka image running Connect in distributed mode
 FROM apache/kafka:4.1.1
 COPY --from=iceberg  /plugins /opt/connect-plugins
 COPY --from=debezium /plugins /opt/connect-plugins
+COPY --from=apicurio /plugins /opt/connect-plugins
 COPY entrypoint.sh /entrypoint-connect.sh
 USER root
 RUN chmod +x /entrypoint-connect.sh

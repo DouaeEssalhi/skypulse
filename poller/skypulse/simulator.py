@@ -140,7 +140,10 @@ class Simulator:
 
     def _row(self, ac, lat, lon, alt, on_ground, vel, track, vrate, callsign) -> list:
         jitter = self.rng.randint(0, 5)
-        squawk = "7700" if ac.emergency and not on_ground else f"{self.rng.randint(1000, 7677):04d}"
+        if ac.emergency and not on_ground:
+            squawk = "7700"
+        else:   # ordinary transponder code (octal digits), never one of the 7500/7600/7700 emergencies
+            squawk = f"{self.rng.randint(1, 6)}{self.rng.randint(0, 7)}{self.rng.randint(0, 7)}{self.rng.randint(0, 7)}"
         return [ac.icao24, f"{callsign:<8}", ac.country, self.t - jitter, self.t - jitter,
                 round(lon, 5), round(lat, 5), None if on_ground else round(alt, 1), on_ground,
                 round(vel, 2), round(track, 1), round(vrate, 2), None,

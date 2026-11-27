@@ -3,8 +3,17 @@
   "config": {
     "connector.class": "org.apache.iceberg.connect.IcebergSinkConnector",
     "tasks.max": "3",
+    "key.converter": "${CDC_CONVERTER}",
+    "value.converter": "${CDC_CONVERTER}",
+    "key.converter.schemas.enable": "true",
+    "value.converter.schemas.enable": "true",
+    "key.converter.apicurio.registry.url": "http://schema-registry:8080/apis/registry/v3",
+    "value.converter.apicurio.registry.url": "http://schema-registry:8080/apis/registry/v3",
+    "key.converter.apicurio.registry.auto-register": "true",
+    "value.converter.apicurio.registry.auto-register": "true",
+    "key.converter.apicurio.registry.find-latest": "true",
+    "value.converter.apicurio.registry.find-latest": "true",
     "topics.regex": "skypulse\\.public\\..*",
-
     "iceberg.catalog.type": "rest",
     "iceberg.catalog.uri": "http://iceberg-rest:8181",
     "iceberg.catalog.warehouse": "s3://${WAREHOUSE_BUCKET}/",
@@ -14,7 +23,6 @@
     "iceberg.catalog.s3.access-key-id": "${MINIO_ROOT_USER}",
     "iceberg.catalog.s3.secret-access-key": "${MINIO_ROOT_PASSWORD}",
     "iceberg.catalog.client.region": "us-east-1",
-
     "iceberg.tables": "bronze.airports,bronze.airlines,bronze.aircraft,bronze.live_positions,bronze.flights",
     "iceberg.tables.route-field": "__table",
     "iceberg.table.bronze.airports.route-regex": "airports",
@@ -22,7 +30,6 @@
     "iceberg.table.bronze.aircraft.route-regex": "aircraft",
     "iceberg.table.bronze.live_positions.route-regex": "live_positions",
     "iceberg.table.bronze.flights.route-regex": "flights",
-
     "iceberg.tables.auto-create-enabled": "true",
     "iceberg.tables.evolve-schema-enabled": "true",
     "iceberg.table.bronze.live_positions.partition-by": "hour(last_contact)",
@@ -33,7 +40,6 @@
     "iceberg.tables.auto-create-props.write.target-file-size-bytes": "134217728",
     "iceberg.tables.auto-create-props.write.metadata.delete-after-commit.enabled": "true",
     "iceberg.tables.auto-create-props.write.metadata.previous-versions-max": "100",
-
     "iceberg.control.topic": "control-iceberg",
     "iceberg.control.commit.interval-ms": "${ICEBERG_COMMIT_INTERVAL_MS}",
     "iceberg.control.commit.timeout-ms": "60000",

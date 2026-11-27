@@ -16,9 +16,9 @@
 
 | Member | Responsibilities | Components | Report sections | Demo part |
 |---|---|---|---|---|
-| [Name A] | Ingestion and streaming | PostgreSQL (primary + 2 standbys), OpenSky poller, Kafka cluster, Debezium, Iceberg sink | 3.1–3.4, 4.1–4.5 | Deployment, live ingestion, failover |
-| [Name B] | Lakehouse and analytics | MinIO cluster, Iceberg REST catalog and tables, Trino, dbt, Airflow | 3.5–3.8, 4.6–4.10 | Medallion layers, Airflow, analytics |
-| Both | Business case, integration tests, limitations | | 2, 4.11, 5 | Introduction and conclusion |
+| [Name A] | Ingestion and streaming | PostgreSQL (primary + 2 standbys), OpenSky poller, Kafka cluster, schema registry, Debezium, Iceberg sink | 3.1–3.4, 4.1–4.5 | Deployment, live ingestion, failover |
+| [Name B] | Lakehouse and analytics | MinIO cluster, Iceberg REST catalog and tables, Trino, dbt, Airflow, dashboard | 3.5–3.6, 4.6–4.11 | Medallion layers, Airflow, analytics, dashboard |
+| Both | Business case, integration tests, limitations | | 2, 4.12, 5 | Introduction and conclusion |
 
 ---
 
@@ -80,6 +80,11 @@ orchestrated by Airflow and transformed with dbt.
    metadata is stored in PostgreSQL.
 2. A community build of MinIO (`pgsty/minio`). Official MinIO images are no longer published
    on Docker Hub.
+3. Apicurio Registry as the schema registry (open source, speaks the same Avro/Kafka
+   conventions as Confluent Schema Registry, fully available from Maven Central and Docker Hub).
+   Its schemas are stored in PostgreSQL.
+4. Additions beyond the reference: a live Streamlit dashboard over Gold (map of aircraft over
+   Morocco, KPIs) and a guided demo script.
 
 ---
 
@@ -112,11 +117,26 @@ cached view of its log, and that a change stream can rebuild derived views
 | Hop | Encoding | Reason |
 |---|---|---|
 | OpenSky → poller | JSON (REST) | API format; archived raw as gzip JSON for replay |
-| Debezium → Kafka | JSON with embedded schema (`schemas.enable=true`) | Self-describing and needs no schema registry. Downside: the schema is repeated in every message (about 3–4× larger than Avro `[TODO: measure topic size]`). Avro with a schema registry would be the production choice (*DDIA* ch. 4, schema evolution, writer's vs. reader's schema). |
+| Debezium → Kafka | **Avro** (binary), schemas in the Apicurio registry (default). Switchable to JSON with an embedded schema via `CDC_ENCODING=json`. | Avro sends only the field values plus a schema id; the schema is stored once in the registry (10 schemas: key + value per topic). JSON repeats field names and the whole schema in every message. The registry gives writer's/reader's schema resolution and compatibility checks when a column is added (*DDIA* ch. 4, "Avro", "The writer's schema and the reader's schema"). `[TODO: your scripts/measure-encoding.sh results, Avro vs JSON]` |
 | Lakehouse | Parquet + zstd | Columnar layout: queries read only the columns they need. Per-column encodings (dictionary, RLE) and min/max statistics allow skipping data (*DDIA* ch. 3, "Column-Oriented Storage"). `[TODO: Bronze Parquet size vs. Kafka JSON bytes for the same events]` |
 
-Schema evolution: the sink setting `evolve-schema-enabled` adds new columns to Iceberg tables
-automatically (Iceberg tracks columns by ID, so renames are safe).
+Schema evolution: the registry versions each topic's schema, and the sink setting
+`evolve-schema-enabled` adds new columns to Iceberg tables automatically (Iceberg tracks
+columns by ID, so renames are safe).
+
+**Encoding measurement** (`scripts/measure-encoding.sh`, bytes on disk per CDC event; Kafka
+topics also use zstd compression). Example from our test run with simulated traffic; replace
+with your own runs:
+
+| Encoding | Kafka bytes/event (positions) | Kafka bytes/event (flights) | Parquet bytes/row (positions) |
+|---|---|---|---|
+| Avro | 79 | 46 | 86 |
+| JSON | 185 | 149 | 73 |
+
+JSON costs 2.3× (positions) to 6× (airports: 1768 vs 282 bytes) more in Kafka, because every
+message repeats field names and the full schema. At rest the difference disappears: Parquet
+re-encodes the values column by column, whatever the wire format was (small runs, so
+row-group overheads dominate; `[TODO: re-measure after an hour of live data]`).
 
 ### 3.3 Partitioning
 
@@ -137,7 +157,7 @@ automatically (Iceberg tracks columns by ID, so renames are safe).
 |---|---|---|
 | PostgreSQL | 1 primary, 2 hot standbys, asynchronous physical streaming replication, one replication slot per standby | Standbys are read replicas and failover candidates. Asynchronous means a failover can lose the last few changes (*DDIA* ch. 5, synchronous vs. asynchronous). |
 | Kafka | 3 KRaft nodes; RF=3; `min.insync.replicas=2`; producers `acks=all` + idempotence; `unclean.leader.election=false` | A write is acknowledged once 2 of 3 replicas have it, so it survives one broker loss (leader-based replication, ISR) |
-| Kafka Connect | 2 workers in one group; configs, offsets and status in RF=3 topics | Tasks are rebalanced if a worker fails |
+| Kafka Connect | 2 workers in one group; configs, offsets and status in RF=3 topics; `scheduled.rebalance.max.delay.ms=30000` | Tasks of a failed worker move to the survivor. With the 5-minute default, Debezium stopped for 5 minutes; with 30 s we measured a 33 s failover `[TODO: your measurement]` |
 | MinIO | 3 nodes × 2 drives, EC:3, bucket versioning | Tolerates losing 3 drives (one whole node) |
 | Iceberg catalog | Metadata in PostgreSQL; table state is immutable files on MinIO | The catalog only holds a pointer to the current metadata file (atomic swap) |
 | Trino | 1 coordinator, 2 workers | Query fragments run in parallel; the coordinator is a single point of failure (see limitations) |
@@ -222,7 +242,10 @@ metadata. The daily `optimize` job compacts small files.
 ### 4.5 Kafka Connect: Debezium + Iceberg sink (`kafka-connect/`, `connectors/`)
 
 - Custom image: the Iceberg sink 1.10.1 runtime is resolved from Maven Central with a minimal
-  `pom.xml`; the Debezium 3.3.2 plugin is downloaded as a tarball.
+  `pom.xml`; the Debezium 3.3.2 plugin and the Apicurio 3.3.6 Avro converter are downloaded
+  as tarballs.
+- Both connectors use the same converter (`CDC_ENCODING`), so the sink can decode what
+  Debezium writes.
 - Key settings are in `connectors/*.json`.
 - Snippet: route-field routing (`__table` → `bronze.<table>`) and the partition specs.
 
@@ -260,7 +283,14 @@ metadata. The daily `optimize` job compacts small files.
 - DAG integrity tests.
 - `[TODO: screenshot of the DAG graph and run history]`
 
-### 4.11 Test dataset, unit tests and integration tests
+### 4.11 Dashboard (`dashboard/`)
+
+- Streamlit + Plotly, reading Silver and Gold through Trino; refreshes every 60 s.
+- Map of aircraft in the last 5 minutes (Morocco highlighted), KPI tiles, hourly traffic by
+  region, busiest Moroccan airports, top airlines, Morocco routes, emergency squawks.
+- `[TODO: screenshot]`
+
+### 4.12 Test dataset, unit tests and integration tests
 
 - **Datasets:**
   - live OpenSky data
@@ -284,7 +314,7 @@ metadata. The daily `optimize` job compacts small files.
 - **Region assignment uses bounding boxes,** not real flight information region (FIR) polygons.
 - **The Postgres failover is not automatic** (no Patroni). The Trino coordinator, the Iceberg
   REST catalog and the Airflow scheduler are single instances.
-- **JSON encoding in Kafka** (no schema registry); Avro would be more compact.
+- **The schema registry, Iceberg REST catalog and their database are single instances.**
 - **Everything runs on a single host:** the replication shows the configuration and the failure
   behaviour, not true hardware fault tolerance.
 - **Credentials:** the defaults in `.env` are for development only.

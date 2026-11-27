@@ -20,6 +20,7 @@ CSC5355 project: building a data platform.
                                           ▼
                               Kafka Connect cluster (2 workers)
                               ├─ Debezium PostgreSQL source  ──► Kafka (3 brokers, KRaft)
+                              │   (Avro, schemas in Apicurio)     records in Avro (or JSON)
                               │                                   topics: 6 partitions, RF=3,
                               │                                   min.insync.replicas=2
                               └─ Iceberg sink (3 tasks) ◄──────────┘
@@ -32,6 +33,7 @@ CSC5355 project: building a data platform.
                                           ▲
                        Airflow 3 (Celery executor, 2 workers): dbt runs, analytics reports,
                        health checks + self-healing, Iceberg maintenance
+                       Streamlit dashboard (map, KPIs) on Silver/Gold
 ```
 
 | Layer | Namespace | Content |
@@ -47,11 +49,11 @@ CSC5355 project: building a data platform.
 | Requirement | Notes |
 |---|---|
 | **Docker Engine 24+ with Docker Compose v2** | Docker Desktop on Windows/macOS. Check with `docker compose version`. |
-| **RAM: at least 16 GB allocated to Docker (20 GB recommended)** | The full stack runs about 30 containers. Docker Desktop: *Settings → Resources → Memory*. Windows (WSL2): set `memory=20GB` in `%UserProfile%\.wslconfig`, then run `wsl --shutdown`. |
+| **RAM: at least 16 GB allocated to Docker (20 GB recommended)** | The full stack runs about 32 containers. Docker Desktop: *Settings → Resources → Memory*. Windows (WSL2): set `memory=20GB` in `%UserProfile%\.wslconfig`, then run `wsl --shutdown`. |
 | **Disk: about 15 GB free** | Images are about 6 GB, plus data volumes. |
 | **CPU: 4 cores or more** | 8 recommended. |
 | **Internet access** | Docker Hub and Maven Central (image builds), `raw.githubusercontent.com` (reference data), and `opensky-network.org` (live mode only). |
-| **Free ports** | 5432–5434 (Postgres), 19092/29092/39092 (Kafka), 8083 (Connect), 8085 (Kafka UI), 9000/9001 (MinIO), 8181 (Iceberg REST), 8080 (Trino), 8088 (Airflow) |
+| **Free ports** | 5432–5434 (Postgres), 19092/29092/39092 (Kafka), 8083 (Connect), 8085 (Kafka UI), 8086 (schema registry), 9000/9001 (MinIO), 8181 (Iceberg REST), 8080 (Trino), 8088 (Airflow), 8501 (dashboard) |
 | **Optional: OpenSky account** | Needed for live data with a higher rate limit (4000 API credits/day instead of 400). Create an *API client* on your account page to get a client ID and secret. |
 | **Windows users** | Clone with `git config --global core.autocrlf false`. Shell scripts must keep LF line endings (`.gitattributes` enforces this). |
 
@@ -119,6 +121,8 @@ Check the whole pipeline end to end (wait about 2 minutes after startup):
 | MinIO console | http://localhost:9001 | `MINIO_ROOT_USER` / `MINIO_ROOT_PASSWORD` |
 | Kafka UI | http://localhost:8085 | none |
 | Kafka Connect REST | http://localhost:8083/connectors?expand=status | none |
+| Schema registry (Apicurio) | http://localhost:8086 (API: `/apis/registry/v3/search/artifacts`) | none |
+| **SkyPulse dashboard** | http://localhost:8501 | none |
 | Iceberg REST catalog | http://localhost:8181/v1/namespaces | none |
 
 ---
@@ -202,6 +206,16 @@ docker compose exec airflow-scheduler bash -c 'cd /opt/airflow/dbt && $DBT_BIN c
 | dbt data tests and unit test | Included in every `dbt build` (see the commands above) |
 | Airflow DAG integrity | `docker compose exec airflow-scheduler python -m pytest /opt/airflow/tests -q` |
 | End-to-end integration | `./scripts/smoke-test.sh` |
+| Encoding cost (Avro vs JSON) | `./scripts/measure-encoding.sh` (run once per `CDC_ENCODING`, on a fresh stack) |
+
+### Guided demo for the video
+
+```bash
+./scripts/demo.sh
+```
+
+It runs the scenes of `docs/video-script.md` one by one (prints date, time and hostname before
+each scene, pauses between steps). Start at a given scene with `./scripts/demo.sh 4`.
 
 ---
 
@@ -255,6 +269,7 @@ docker compose stop trino-worker2
 | Kafka | brokers / controllers | 3 combined KRaft nodes | No ZooKeeper; quorum tolerates 1 failure |
 | Kafka | `default.replication.factor` / `min.insync.replicas` | 3 / 2 | With `acks=all`, a write survives the loss of any one broker |
 | Kafka | CDC topic partitions | 6 (reference topics: 3, compacted) | Parallelism for the sink; key = primary key keeps per-aircraft order |
+| Debezium + sink | converters (`CDC_ENCODING`) | `avro` (Apicurio AvroConverter) or `json` | Avro: compact binary, schema stored once in the registry; JSON: schema embedded in every message |
 | Debezium | `time.precision.mode` | `connect` | Timestamps become Iceberg `timestamp` types (time partitioning) |
 | Debezium | `ExtractNewRecordState` | `add.fields=op,table,lsn,source.ts_ms`, deletes rewritten | Flat rows for Bronze; the CDC metadata enables deduplication in Silver |
 | Iceberg sink | `iceberg.control.commit.interval-ms` | 60000 | Time-based rotation: one atomic snapshot per minute (the latency versus file-size trade-off) |
@@ -293,6 +308,7 @@ iceberg-rest/             Iceberg REST catalog image (JDBC/PostgreSQL backed)
 minio/                    nginx load balancer config for the 3 MinIO nodes
 trino/                    coordinator / worker configs, Iceberg + PostgreSQL catalogs
 dbt/                      dbt project: silver + gold models, tests, analyses
+dashboard/                Streamlit dashboard over Silver/Gold
 airflow/                  Airflow image, DAGs, DAG tests
 scripts/                  init scripts + end-to-end smoke test
 queries/                  demo / analytics SQL

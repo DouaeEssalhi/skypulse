@@ -314,7 +314,9 @@ services:
       POSTGRES_USER: iceberg
       POSTGRES_PASSWORD: iceberg
       POSTGRES_DB: iceberg_catalog
-    volumes: [catalog-db:/var/lib/postgresql/data]
+    volumes:
+      - catalog-db:/var/lib/postgresql/data
+      - ./postgres/catalog-db-init.sql:/docker-entrypoint-initdb.d/01-registry.sql:ro
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U iceberg -d iceberg_catalog"]
       interval: 5s
@@ -350,6 +352,28 @@ services:
       timeout: 5s
       retries: 60
 
+  # ------------------------------------------- Schema registry (Avro schemas)
+  schema-registry:
+    image: apicurio/apicurio-registry:3.3.6
+    restart: unless-stopped
+    networks: [skypulse]
+    mem_limit: 768m
+    ports: ["8086:8080"]
+    environment:
+      APICURIO_STORAGE_KIND: sql
+      APICURIO_STORAGE_SQL_KIND: postgresql
+      APICURIO_DATASOURCE_URL: jdbc:postgresql://catalog-db:5432/registry
+      APICURIO_DATASOURCE_USERNAME: iceberg
+      APICURIO_DATASOURCE_PASSWORD: iceberg
+      QUARKUS_HTTP_CORS_ORIGINS: "*"
+    depends_on:
+      catalog-db: { condition: service_healthy }
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sf http://localhost:8080/apis/registry/v3/system/info >/dev/null"]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+
   # ------------------------------------------------- one-shot platform bootstrap
   platform-init:
     image: curlimages/curl:8.14.1
@@ -364,6 +388,7 @@ services:
       iceberg-rest: { condition: service_healthy }
       connect1: { condition: service_healthy }
       connect2: { condition: service_healthy }
+      schema-registry: { condition: service_healthy }
 
   # ------------------------------------------------------------------ poller
   poller:
@@ -378,6 +403,20 @@ services:
     volumes: ["./data:/data"]
     depends_on:
       platform-init: { condition: service_completed_successfully }
+
+  # ------------------------------------------------------------------ dashboard
+  dashboard:
+    image: skypulse/dashboard:1.0
+    build: ./dashboard
+    restart: unless-stopped
+    networks: [skypulse]
+    mem_limit: 512m
+    ports: ["8501:8501"]
+    environment:
+      TRINO_HOST: trino
+      DASHBOARD_REFRESH_SECONDS: "60"
+    depends_on:
+      trino: { condition: service_healthy }
 
   # ------------------------------------------------- Trino (1 coordinator, 2 workers)
   trino:
