@@ -2,16 +2,18 @@
     docker compose exec airflow-scheduler python -m pytest /opt/airflow/tests -q
 """
 import os
+import sys
 
 import pytest
 from airflow.models import DagBag
 
 DAG_FOLDER = os.environ.get("AIRFLOW__CORE__DAGS_FOLDER", "/opt/airflow/dags")
+sys.path.insert(0, DAG_FOLDER)   # Airflow puts the DAGs folder on sys.path (shared skypulse_common module)
 
 
 @pytest.fixture(scope="module")
 def dagbag():
-    return DagBag(dag_folder=DAG_FOLDER, include_examples=False)
+    return DagBag(dag_folder=DAG_FOLDER)
 
 
 def test_no_import_errors(dagbag):

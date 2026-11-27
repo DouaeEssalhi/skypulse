@@ -33,5 +33,8 @@ producer.enable.idempotence=true
 # Sink consumers only read committed records (needed for exactly-once pipelines)
 consumer.isolation.level=read_committed
 offset.flush.interval.ms=10000
+# When a worker dies, reassign its connectors/tasks after 30 s instead of the 5 min default
+# (incremental cooperative rebalancing waits for the worker to come back first).
+scheduled.rebalance.max.delay.ms=30000
 PROPS
 exec /opt/kafka/bin/connect-distributed.sh "$CFG"

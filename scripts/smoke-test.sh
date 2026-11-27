@@ -24,7 +24,10 @@ echo "2. Kafka"
 TOPICS=$(docker compose exec -T kafka1 /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka1:9092 --describe --topic skypulse.public.live_positions 2>/dev/null)
 check "CDC topic exists"                  grep -q "PartitionCount: 6" <<<"$TOPICS"
 check "CDC topic replication factor 3"    grep -q "ReplicationFactor: 3" <<<"$TOPICS"
-check "all partitions fully in sync"      bash -c "! grep -E 'Isr: [0-9]+,[0-9]+\$|Isr: [0-9]+\$' <<<\"\$0\"" "$TOPICS"
+# every partition must have as many in-sync replicas as replicas
+UNDER=$(awk '/Partition: /{for(i=1;i<=NF;i++){if($i=="Replicas:")r=split($(i+1),a,",");if($i=="Isr:")s=split($(i+1),b,",")} if(s<r)n++} END{print n+0}' <<<"$TOPICS")
+check "all partitions fully in sync"      test "$UNDER" -eq 0
+[ "$UNDER" -eq 0 ] || echo "         ($UNDER under-replicated partitions)"
 
 echo "3. Kafka Connect"
 STATUS=$(curl -s "http://localhost:8083/connectors?expand=status")
@@ -33,8 +36,11 @@ check "iceberg sink RUNNING"              grep -q '"skypulse-iceberg-sink".*"sta
 check "no FAILED task"                    bash -c "! grep -q FAILED <<<\"\$0\"" "$STATUS"
 
 echo "4. MinIO / Iceberg"
-check "warehouse bucket reachable"        docker compose exec -T minio-init mc ls lake/warehouse/bronze/ 2>/dev/null || \
-                                          docker compose run --rm -T minio-init sh -c 'mc alias set l http://minio:9000 $MINIO_ROOT_USER $MINIO_ROOT_PASSWORD >/dev/null && mc ls l/warehouse/bronze/'
+check "minio cluster has write quorum"    curl -sf http://localhost:9000/minio/health/cluster
+# (the MinIO image has no grep: list inside the container, filter on the host)
+LISTING=$(docker compose run --rm --no-deps -T --entrypoint sh minio-init -c \
+  'mc alias set l http://minio:9000 "$MINIO_ROOT_USER" "$MINIO_ROOT_PASSWORD" >/dev/null && mc ls l/warehouse/bronze/' 2>/dev/null)
+check "warehouse bucket holds bronze"     grep -q "live_positions/" <<<"$LISTING"
 B1=$(trino "select count(*) from iceberg.bronze.live_positions")
 check "bronze positions not empty"        test "${B1:-0}" -gt 0
 check "bronze files are Parquet"          test "$(trino "select count(*) from iceberg.bronze.\"live_positions\$files\" where file_format <> 'PARQUET'")" = 0
