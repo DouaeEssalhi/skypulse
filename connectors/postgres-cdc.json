@@ -1,0 +1,42 @@
+{
+  "name": "skypulse-postgres-cdc",
+  "config": {
+    "connector.class": "io.debezium.connector.postgresql.PostgresConnector",
+    "tasks.max": "1",
+    "database.hostname": "pg-primary",
+    "database.port": "5432",
+    "database.user": "${DEBEZIUM_USER}",
+    "database.password": "${DEBEZIUM_PASSWORD}",
+    "database.dbname": "${POSTGRES_DB}",
+    "topic.prefix": "skypulse",
+    "plugin.name": "pgoutput",
+    "publication.name": "skypulse_pub",
+    "publication.autocreate.mode": "disabled",
+    "slot.name": "debezium_skypulse",
+    "table.include.list": "public.airports,public.airlines,public.aircraft,public.live_positions,public.flights",
+    "snapshot.mode": "initial",
+    "time.precision.mode": "connect",
+    "decimal.handling.mode": "double",
+    "heartbeat.interval.ms": "10000",
+    "max.batch.size": "4096",
+    "max.queue.size": "16384",
+
+    "transforms": "unwrap",
+    "transforms.unwrap.type": "io.debezium.transforms.ExtractNewRecordState",
+    "transforms.unwrap.add.fields": "op,table,lsn,source.ts_ms",
+    "transforms.unwrap.delete.tombstone.handling.mode": "rewrite",
+
+    "topic.creation.default.replication.factor": "3",
+    "topic.creation.default.partitions": "6",
+    "topic.creation.default.min.insync.replicas": "2",
+    "topic.creation.default.cleanup.policy": "delete",
+    "topic.creation.default.retention.ms": "604800000",
+    "topic.creation.default.compression.type": "zstd",
+    "topic.creation.groups": "reference",
+    "topic.creation.reference.include": "skypulse\\.public\\.(airports|airlines|aircraft)",
+    "topic.creation.reference.replication.factor": "3",
+    "topic.creation.reference.partitions": "3",
+    "topic.creation.reference.min.insync.replicas": "2",
+    "topic.creation.reference.cleanup.policy": "compact"
+  }
+}

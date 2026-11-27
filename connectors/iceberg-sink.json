@@ -1,0 +1,43 @@
+{
+  "name": "skypulse-iceberg-sink",
+  "config": {
+    "connector.class": "org.apache.iceberg.connect.IcebergSinkConnector",
+    "tasks.max": "3",
+    "topics.regex": "skypulse\\.public\\..*",
+
+    "iceberg.catalog.type": "rest",
+    "iceberg.catalog.uri": "http://iceberg-rest:8181",
+    "iceberg.catalog.warehouse": "s3://${WAREHOUSE_BUCKET}/",
+    "iceberg.catalog.io-impl": "org.apache.iceberg.aws.s3.S3FileIO",
+    "iceberg.catalog.s3.endpoint": "http://minio:9000",
+    "iceberg.catalog.s3.path-style-access": "true",
+    "iceberg.catalog.s3.access-key-id": "${MINIO_ROOT_USER}",
+    "iceberg.catalog.s3.secret-access-key": "${MINIO_ROOT_PASSWORD}",
+    "iceberg.catalog.client.region": "us-east-1",
+
+    "iceberg.tables": "bronze.airports,bronze.airlines,bronze.aircraft,bronze.live_positions,bronze.flights",
+    "iceberg.tables.route-field": "__table",
+    "iceberg.table.bronze.airports.route-regex": "airports",
+    "iceberg.table.bronze.airlines.route-regex": "airlines",
+    "iceberg.table.bronze.aircraft.route-regex": "aircraft",
+    "iceberg.table.bronze.live_positions.route-regex": "live_positions",
+    "iceberg.table.bronze.flights.route-regex": "flights",
+
+    "iceberg.tables.auto-create-enabled": "true",
+    "iceberg.tables.evolve-schema-enabled": "true",
+    "iceberg.table.bronze.live_positions.partition-by": "hour(last_contact)",
+    "iceberg.table.bronze.flights.partition-by": "day(first_seen)",
+    "iceberg.tables.auto-create-props.format-version": "2",
+    "iceberg.tables.auto-create-props.write.format.default": "parquet",
+    "iceberg.tables.auto-create-props.write.parquet.compression-codec": "zstd",
+    "iceberg.tables.auto-create-props.write.target-file-size-bytes": "134217728",
+    "iceberg.tables.auto-create-props.write.metadata.delete-after-commit.enabled": "true",
+    "iceberg.tables.auto-create-props.write.metadata.previous-versions-max": "100",
+
+    "iceberg.control.topic": "control-iceberg",
+    "iceberg.control.commit.interval-ms": "${ICEBERG_COMMIT_INTERVAL_MS}",
+    "iceberg.control.commit.timeout-ms": "60000",
+    "consumer.override.max.poll.records": "5000",
+    "consumer.override.metadata.max.age.ms": "30000"
+  }
+}
