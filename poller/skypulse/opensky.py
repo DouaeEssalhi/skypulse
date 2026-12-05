@@ -108,4 +108,6 @@ class OpenSkyClient:
         remaining = r.headers.get("X-Rate-Limit-Remaining")
         if remaining is not None:
             log.info("OpenSky credits remaining today: %s", remaining)
+            from . import metrics
+            metrics.CREDITS.set(float(remaining))
         return r.json()

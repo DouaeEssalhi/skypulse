@@ -49,17 +49,39 @@ CSC5355 project: building a data platform.
 | Requirement | Notes |
 |---|---|
 | **Docker Engine 24+ with Docker Compose v2** | Docker Desktop on Windows/macOS. Check with `docker compose version`. |
-| **RAM: at least 16 GB allocated to Docker (20 GB recommended)** | The full stack runs about 32 containers. Docker Desktop: *Settings → Resources → Memory*. Windows (WSL2): set `memory=20GB` in `%UserProfile%\.wslconfig`, then run `wsl --shutdown`. |
+| **RAM: at least 16 GB allocated to Docker (20 GB recommended)** | The full stack runs about 36 containers. Docker Desktop: *Settings → Resources → Memory*. Windows (WSL2): set `memory=20GB` in `%UserProfile%\.wslconfig`, then run `wsl --shutdown`. |
 | **Disk: about 15 GB free** | Images are about 6 GB, plus data volumes. |
 | **CPU: 4 cores or more** | 8 recommended. |
 | **Internet access** | Docker Hub and Maven Central (image builds), `raw.githubusercontent.com` (reference data), and `opensky-network.org` (live mode only). |
-| **Free ports** | 5432–5434 (Postgres), 19092/29092/39092 (Kafka), 8083 (Connect), 8085 (Kafka UI), 8086 (schema registry), 9000/9001 (MinIO), 8181 (Iceberg REST), 8080 (Trino), 8088 (Airflow), 8501 (dashboard) |
+| **Free ports** | 5432–5434 (Postgres), 19092/29092/39092 (Kafka), 8083 (Connect), 8085 (Kafka UI), 8086 (schema registry), 9000/9001 (MinIO), 8181 (Iceberg REST), 8080 (Trino), 8088 (Airflow), 8501 (dashboard), 3000 (Grafana), 9090 (Prometheus) |
 | **Optional: OpenSky account** | Needed for live data with a higher rate limit (4000 API credits/day instead of 400). Create an *API client* on your account page to get a client ID and secret. |
 | **Windows users** | Clone with `git config --global core.autocrlf false`. Shell scripts must keep LF line endings (`.gitattributes` enforces this). |
 
 ---
 
 ## 3. Quick start
+
+### One command (recommended)
+
+```bash
+./skypulse.sh up
+```
+
+It checks the prerequisites, creates `.env` if missing, builds the images, starts all components in
+order, waits until CDC data reaches Iceberg, triggers the first dbt run (Silver and Gold), runs the
+21 end-to-end checks and prints the URLs. Other commands:
+
+| Command | What it does |
+|---|---|
+| `./skypulse.sh status` | containers, connector states, end-to-end checks |
+| `./skypulse.sh test` | Airflow DAG tests, dbt build (models + tests), smoke test |
+| `./skypulse.sh fault-test` | automated fault-tolerance tests (section 7) |
+| `./skypulse.sh demo` | guided demo for the video |
+| `./skypulse.sh urls` | web interfaces |
+| `./skypulse.sh logs <service>` | follow one component's logs |
+| `./skypulse.sh down [--wipe]` | stop (with `--wipe`: also delete all data) |
+
+### Step by step (what the script does)
 
 ```bash
 git clone <your-repo-url> skypulse
@@ -123,6 +145,8 @@ Check the whole pipeline end to end (wait about 2 minutes after startup):
 | Kafka Connect REST | http://localhost:8083/connectors?expand=status | none |
 | Schema registry (Apicurio) | http://localhost:8086 (API: `/apis/registry/v3/search/artifacts`) | none |
 | **SkyPulse dashboard** | http://localhost:8501 | none |
+| **Grafana** (observability) | http://localhost:3000 | admin / admin (anonymous viewing enabled) |
+| Prometheus (alerts) | http://localhost:9090/alerts | none |
 | Iceberg REST catalog | http://localhost:8181/v1/namespaces | none |
 
 ---
@@ -219,43 +243,48 @@ each scene, pauses between steps). Start at a given scene with `./scripts/demo.s
 
 ---
 
-## 7. Resilience experiments
+## 7. Fault tolerance: implemented and tested
 
-Stop one Kafka broker (topics have RF=3 and min ISR 2, so writes continue):
+**Implemented:** every stateful component is replicated (see section 8): 3 Kafka brokers (RF=3,
+min ISR 2), 2 Connect workers, 1 primary + 2 PostgreSQL standbys, 3 MinIO nodes (EC:3),
+2 Trino workers, 2 Airflow Celery workers.
 
-```bash
-docker compose stop kafka2
-```
+**Tested:** `./skypulse.sh fault-test` injects one failure at a time into the running platform,
+verifies that the pipeline keeps working, measures detection / failover / recovery times,
+restores the component and writes `reports/fault-tolerance-<timestamp>.md`.
 
-```bash
-./scripts/smoke-test.sh
-```
+| Scenario | Fault injected | What is checked |
+|---|---|---|
+| `kafka` | stop `kafka2` | ISR shrink detected; Iceberg commits continue; time until all partitions are in sync again |
+| `connect` | stop the worker running Debezium | Debezium task moves to the other worker (failover time); data keeps flowing |
+| `minio` | stop `minio3` (2 of 6 drives) | offline node detected; Parquet writes and Trino reads continue; node rejoins |
+| `replica` | stop `pg-replica1` | primary keeps accepting writes; standby catches up after restart |
+| `trino` | stop `trino-worker2` | analytics query still answered |
+| `airflow` | stop `airflow-worker2` | DAG run succeeds on the other Celery worker |
+| `crash` | `kill -9` both Connect workers | sink resumes from the offsets in the last Iceberg snapshot; duplicates measured in Bronze; Silver has none (dbt tests) |
 
-```bash
-docker compose start kafka2
-```
+Run only some scenarios: `./scripts/fault-tolerance-test.sh kafka minio`.
 
-Stop one MinIO node (erasure coding EC:3 over 6 drives, so reads and writes continue):
+Not covered: losing the PostgreSQL **primary** (no automatic failover; a standby can be promoted
+manually with `pg_ctl promote`) and losing the single Trino coordinator / Iceberg REST catalog.
 
-```bash
-docker compose stop minio3
-```
+## 7b. Observability (Prometheus + Grafana)
 
-Stop one Connect worker (its tasks are rebalanced to the other worker):
+Grafana: http://localhost:3000 (dashboard *SkyPulse platform*). Prometheus: http://localhost:9090
+(alert rules under *Alerts*). Exporters: postgres-exporter (custom queries in
+`observability/postgres-exporter/queries.yml`), kafka-exporter, MinIO's built-in metrics,
+Trino's `/metrics`, and the poller's own metrics on `:8000`.
 
-```bash
-docker compose stop connect2
-```
-
-```bash
-curl -s localhost:8083/connectors?expand=status
-```
-
-Stop one Trino worker (queries still run on the remaining worker):
-
-```bash
-docker compose stop trino-worker2
-```
+| Question | Metric | Alert |
+|---|---|---|
+| Is data still coming in? | `time() - skypulse_poller_last_snapshot_timestamp_seconds` | `PollerStalled` (> 5 min) |
+| How much CDC traffic? | `rate(skypulse_poller_changes_total[2m])` by kind; Kafka topic offsets rate | |
+| Is Debezium keeping up? | `pg_cdc_slot_lag_bytes`, `pg_cdc_slot_active` | `CdcSlotInactive`, `CdcSlotRetainingWal` |
+| Are the standbys healthy? | `pg_standby_replay_lag_bytes` per standby | `PostgresStandbyMissing`, `PostgresStandbyLagging` |
+| Is Kafka fully replicated? | `kafka_brokers`, `kafka_topic_partition_under_replicated_partition` | `KafkaBrokerMissing`, `KafkaUnderReplicatedPartitions` |
+| How far behind is the lakehouse? | `kafka_consumergroup_lag{consumergroup="connect-skypulse-iceberg-sink"}` (events in Kafka not yet committed to Iceberg) | `LakehouseIngestionLag` |
+| Is storage redundant? | `minio_cluster_nodes_offline_total`, `minio_cluster_drive_offline_total`, bucket size | `MinioNodeOffline` |
+| Is every component reachable? | `up` per scrape target | `ScrapeTargetDown` |
 
 ---
 
@@ -309,6 +338,8 @@ minio/                    nginx load balancer config for the 3 MinIO nodes
 trino/                    coordinator / worker configs, Iceberg + PostgreSQL catalogs
 dbt/                      dbt project: silver + gold models, tests, analyses
 dashboard/                Streamlit dashboard over Silver/Gold
+observability/            Prometheus config + alert rules, Grafana dashboard, exporter queries
+skypulse.sh               one script to start / check / test / stop the platform
 airflow/                  Airflow image, DAGs, DAG tests
 scripts/                  init scripts + end-to-end smoke test
 queries/                  demo / analytics SQL

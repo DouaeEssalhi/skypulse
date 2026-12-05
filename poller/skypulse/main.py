@@ -21,6 +21,7 @@ from datetime import datetime, timezone
 import psycopg
 
 from . import db
+from . import metrics as m
 from .config import Config
 from .geo import AirportIndex
 from .opensky import OpenSkyClient, parse_states
@@ -62,16 +63,27 @@ def process(conn, tracker: Tracker, payload: dict) -> None:
     states = parse_states(payload)
     cs = tracker.apply(int(payload["time"]), states)
     try:
-        db.apply_changes(conn, cs)
+        with m.APPLY_SECONDS.time():
+            db.apply_changes(conn, cs)
     except Exception:
+        m.SNAPSHOTS.labels("error").inc()
         # The transaction rolled back: resync in-memory state with what the DB really holds.
         if not conn.closed:
             tracker.restore(*db.load_state(conn))
         raise
+    m.SNAPSHOTS.labels("ok").inc()
+    m.AIRCRAFT.set(len(states))
+    m.OPEN_FLIGHTS.set(len(tracker.open_flights))
+    m.LAST_SNAPSHOT.set(time.time())
+    m.CHANGES.labels("upsert").inc(len(cs.upserts))
+    m.CHANGES.labels("delete").inc(len(cs.deletes))
+    m.CHANGES.labels("flight_open").inc(len(cs.new_flights))
+    m.CHANGES.labels("flight_close").inc(len(cs.closed_flights))
     log.info("snapshot t=%s aircraft=%d -> %s", payload["time"], len(states), cs.summary())
 
 
 def run(cfg: Config) -> None:
+    m.start(int(os.environ.get("METRICS_PORT", "8000")))
     conn = connect(cfg.pg_dsn)
     airports = load_reference(conn, cfg.data_dir, cfg.load_aircraft_db)
     tracker = Tracker(AirportIndex(airports), cfg.stale_after_seconds)
@@ -88,6 +100,7 @@ def run(cfg: Config) -> None:
                 archive(cfg.data_dir, payload)
                 process(conn, tracker, payload)
             except Exception as exc:          # keep polling through transient API/DB errors
+                m.SNAPSHOTS.labels("error").inc()
                 log.error("poll failed: %s", exc)
                 if conn.closed:
                     conn = connect(cfg.pg_dsn)

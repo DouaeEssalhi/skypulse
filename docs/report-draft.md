@@ -203,6 +203,28 @@ metadata. The daily `optimize` job compacts small files.
 - Data tests (unique, not null, accepted values, non-negative, reconciliation Bronze ↔ Silver)
   and a unit test check correctness.
 
+### 3.7 Observability: which metrics and why
+
+Every component exposes Prometheus metrics: the poller (own metrics), PostgreSQL (postgres-exporter with
+custom queries), Kafka (kafka-exporter), MinIO (built-in endpoint) and Trino (`/metrics`). Grafana shows
+them on one dashboard. 11 alert rules turn each failure mode into an alert. We chose the metrics by asking
+one question per pipeline stage:
+
+| Question | Metric | Alert |
+|---|---|---|
+| Is data still arriving? | seconds since the last applied snapshot | `PollerStalled` > 5 min |
+| How much change traffic? | CDC events/s by kind (upsert, delete, flight open/close); Kafka messages/s per topic | |
+| Is CDC keeping up with the database? | WAL bytes retained by the Debezium slot; slot active | `CdcSlotInactive`, `CdcSlotRetainingWal` |
+| Are the read replicas usable? | replay lag (bytes) per standby; number of streaming standbys | `PostgresStandbyMissing`, `PostgresStandbyLagging` |
+| Is Kafka still fully replicated? | brokers in the cluster; under-replicated partitions | `KafkaBrokerMissing`, `KafkaUnderReplicatedPartitions` |
+| How stale is the lakehouse? | consumer lag of the Iceberg sink group = events captured but not yet committed to Iceberg (saw-tooth with the commit interval) | `LakehouseIngestionLag` |
+| Is storage still redundant? | MinIO nodes / drives offline; warehouse size | `MinioNodeOffline` |
+| Is every component up? | `up` per scrape target | `ScrapeTargetDown` |
+
+The lakehouse lag metric is the most useful one: because the sink stores its offsets with each Iceberg
+commit, the consumer lag measures exactly how much captured data is not yet queryable (the
+latency side of the commit-interval trade-off in 3.5). `[TODO: Grafana screenshot]`
+
 ---
 
 ## 4. Project implementation
@@ -212,7 +234,8 @@ metadata. The daily `optimize` job compacts small files.
 
 ### 4.1 Deployment overview
 
-- About 30 containers on one Docker network (`skypulse`), with startup ordered by health checks.
+- About 36 containers on one Docker network (`skypulse`), with startup ordered by health checks.
+- **One script** (`./skypulse.sh up`) checks the prerequisites, builds, starts everything, waits until CDC data reaches Iceberg, triggers the first dbt run and runs the 21 end-to-end checks; `status`, `test`, `fault-test`, `demo` and `down` cover the rest of the lifecycle.
 - One-shot init containers create the topics, the bucket and the namespaces, and register the
   connectors.
 - `[TODO: screenshot of docker compose ps]`

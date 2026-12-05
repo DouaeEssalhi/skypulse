@@ -56,11 +56,11 @@ if scene 5 "Iceberg sink: one atomic snapshot per commit (exactly-once)"; then
   pause
 fi
 
-if scene 6 "Resilience: lose a broker, a storage node and a Connect worker"; then
-  run "docker compose stop kafka2 minio3 connect2"
-  echo "waiting 70 s (one commit interval + failover)..."; sleep 70
-  run "./scripts/smoke-test.sh | tail -12"
-  run "docker compose start kafka2 minio3 connect2"
+if scene 6 "Fault tolerance (automated test) + observability"; then
+  echo "Open Grafana http://localhost:3000 next to the terminal: brokers drop to 2,"
+  echo "under-replicated partitions rise, then everything returns to green."
+  run "./scripts/fault-tolerance-test.sh kafka connect"
+  run "ls -t reports/fault-tolerance-*.md | head -1 | xargs cat"
   pause
 fi
 

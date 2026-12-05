@@ -1,0 +1,34 @@
+# Custom SkyPulse metrics read from the PRIMARY by postgres-exporter.
+pg_standby:
+  query: |
+    -- standbys all report application_name 'walreceiver': name them by their physical slot
+    SELECT coalesce(s.slot_name, r.application_name || '-' || r.pid) AS application_name,
+           pg_wal_lsn_diff(pg_current_wal_lsn(), r.replay_lsn)::float AS replay_lag_bytes,
+           coalesce(extract(epoch FROM r.replay_lag), 0)::float AS replay_lag_seconds
+    FROM pg_stat_replication r
+    LEFT JOIN pg_replication_slots s ON s.active_pid = r.pid
+    WHERE r.application_name <> 'Debezium Streaming'
+  metrics:
+    - application_name: { usage: LABEL, description: "standby name" }
+    - replay_lag_bytes: { usage: GAUGE, description: "WAL bytes not yet replayed on the standby" }
+    - replay_lag_seconds: { usage: GAUGE, description: "Replay delay of the standby" }
+
+pg_cdc_slot:
+  query: |
+    SELECT slot_name, active::int AS active,
+           pg_wal_lsn_diff(pg_current_wal_lsn(), confirmed_flush_lsn)::float AS lag_bytes
+    FROM pg_replication_slots WHERE slot_type = 'logical'
+  metrics:
+    - slot_name: { usage: LABEL, description: "slot" }
+    - active: { usage: GAUGE, description: "1 if Debezium is connected to the slot" }
+    - lag_bytes: { usage: GAUGE, description: "WAL not yet confirmed by Debezium (CDC lag)" }
+
+skypulse_oltp:
+  query: |
+    SELECT (SELECT count(*) FROM live_positions)::float AS live_positions,
+           (SELECT count(*) FROM flights WHERE status = 'AIRBORNE')::float AS open_flights,
+           (SELECT count(*) FROM flights)::float AS flights_total
+  metrics:
+    - live_positions: { usage: GAUGE, description: "Rows in live_positions (current aircraft)" }
+    - open_flights: { usage: GAUGE, description: "Flights with status AIRBORNE" }
+    - flights_total: { usage: GAUGE, description: "Rows in flights" }
