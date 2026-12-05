@@ -34,7 +34,7 @@ record() {  # record <scenario> <fault> <expected> <observed> <ok:0|1>
 }
 
 # --- reusable checks --------------------------------------------------------------------
-latest_commit() { sql "SELECT to_unixtime(max(committed_at)) FROM iceberg.bronze.\"live_positions\$snapshots\"" | cut -d. -f1; }
+latest_commit() { sql "SELECT CAST(to_unixtime(max(committed_at)) AS bigint) FROM iceberg.bronze.\"live_positions\$snapshots\""; }
 new_commit_after() { local c; c=$(latest_commit); [ -n "$c" ] && [ "$c" -gt "$1" ]; }
 under_replicated() { kt --describe --under-replicated-partitions | grep -c "Partition:"; }
 isr_full()        { [ "$(under_replicated)" = 0 ]; }
@@ -93,13 +93,14 @@ t_minio() {
 
 t_replica() {
   log "Scenario: PostgreSQL standby failure (stop pg-replica1, which Trino reads through)"
-  local t0 before; before=$(psql_p "SELECT count(*) FROM flights"); t0=$(now)
+  local t0; t0=$(now)
   docker compose stop pg-replica1 >/dev/null 2>&1
-  local writes; writes=$(poll 180 bash -c "[ \$(docker compose exec -T pg-primary psql -U skypulse -d skypulse -Atc 'SELECT count(*) FROM flights') -gt $before ] || \
-                                           docker compose logs --since 60s poller 2>&1 | grep -q 'snapshot t='")
+  # a write committed on the primary AFTER the standby went down
+  local writes; writes=$(poll 180 bash -c "[ \$(docker compose exec -T pg-primary psql -U skypulse -d skypulse -Atc \
+      'SELECT coalesce(extract(epoch FROM max(updated_at))::bigint, 0) FROM live_positions') -gt $t0 ]")
   local ok=1; [ "$writes" != timeout ] && [ "$(standbys)" = 1 ] && ok=0
   record "PostgreSQL standby down" "stop pg-replica1" "primary keeps accepting writes; CDC unaffected" \
-         "primary writes continued (${writes}s), 1 standby still streaming" $ok
+         "new rows committed on the primary ${writes}s after the failure; 1 standby still streaming" $ok
   t0=$(now); docker compose start pg-replica1 >/dev/null 2>&1
   local rec; rec=$(poll 240 two_standbys)
   record "PostgreSQL standby recovery" "start pg-replica1" "standby reconnects and catches up from its slot" \
@@ -144,7 +145,7 @@ t_crash() {
   log "running dbt Silver build (deduplication + reconciliation tests)"
   docker compose exec -T airflow-scheduler airflow dags pause skypulse_medallion >/dev/null 2>&1
   local dbt; dbt=$(docker compose exec -T airflow-scheduler bash -c \
-    'cd /opt/airflow/dbt && $DBT_BIN build --select path:models/silver path:tests --profiles-dir . --target-path /tmp/ft-target --log-path /tmp/ft-logs' 2>&1 | grep -E "Done\." | tail -1)
+    'cd /opt/airflow/dbt && $DBT_BIN build --select path:models/silver path:tests --profiles-dir . --target-path /tmp/ft-target --log-path /tmp/ft-logs' 2>&1 | sed 's/\x1b\[[0-9;]*m//g' | grep -E "Done\." | sed 's/^[0-9:]* *//' | tail -1)
   docker compose exec -T airflow-scheduler airflow dags unpause skypulse_medallion >/dev/null 2>&1
   local sdup; sdup=$(sql "SELECT count(*) - count(DISTINCT (icao24, position_ts)) FROM iceberg.silver.positions")
   record "Effectively-once in Silver" "same crash" "Silver has no duplicates; Bronze and Silver reconcile" \

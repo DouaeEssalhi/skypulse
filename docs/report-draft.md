@@ -17,7 +17,7 @@
 | Member | Responsibilities | Components | Report sections | Demo part |
 |---|---|---|---|---|
 | [Name A] | Ingestion and streaming | PostgreSQL (primary + 2 standbys), OpenSky poller, Kafka cluster, schema registry, Debezium, Iceberg sink | 3.1–3.4, 4.1–4.5 | Deployment, live ingestion, failover |
-| [Name B] | Lakehouse and analytics | MinIO cluster, Iceberg REST catalog and tables, Trino, dbt, Airflow, dashboard | 3.5–3.6, 4.6–4.11 | Medallion layers, Airflow, analytics, dashboard |
+| [Name B] | Lakehouse and analytics | MinIO cluster, Iceberg REST catalog and tables, Trino, dbt, Airflow, dashboard, observability | 3.5–3.7, 4.6–4.11 | Medallion layers, Airflow, analytics, dashboard |
 | Both | Business case, integration tests, limitations | | 2, 4.12, 5 | Introduction and conclusion |
 
 ---
@@ -241,77 +241,43 @@ latency side of the commit-interval trade-off in 3.5). `[TODO: Grafana screensho
 - `[TODO: screenshot of docker compose ps]`
 
 ### 4.2 PostgreSQL cluster (`postgres/`)
-
-- `wal_level=logical`, `max_wal_senders`, `wal_keep_size`.
-- The replica entrypoint runs `pg_basebackup -R -C -S replicaN`.
-- `REPLICA IDENTITY FULL` on the operational tables.
-- Publication `skypulse_pub`.
-- Snippet: `postgres/replica-entrypoint.sh`.
+`wal_level=logical`; standbys bootstrap with `pg_basebackup -R -C -S replicaN` (own physical slot);
+`REPLICA IDENTITY FULL` on operational tables; publication `skypulse_pub`. Snippet: `replica-entrypoint.sh`.
 
 ### 4.3 Poller (`poller/`)
-
-- Libraries: `requests`, `psycopg 3`.
-- OAuth2 client-credentials authentication to OpenSky.
-- `Tracker.apply()` turns snapshots into a change set; each snapshot is one transaction.
-- Raw API responses are archived for replay.
-- Unit tests: 12 pytest cases (parsing, takeoff/landing, stale aircraft, out-of-order reports,
-  a simulated day).
-- Snippet: the flight-lifecycle rules in `tracker.py`.
+Python (`requests`, `psycopg 3`, `prometheus-client`); OAuth2 to OpenSky; `Tracker.apply()` turns each
+snapshot into one transaction; raw responses archived for replay; 12 pytest unit tests. Snippet: `tracker.py`.
 
 ### 4.4 Kafka cluster
+`apache/kafka:4.1.1`, 3 combined KRaft nodes configured through `KAFKA_*` variables (section 3.4).
 
-- `apache/kafka:4.1.1` in KRaft mode, configured through `KAFKA_*` variables (see section 3.4).
-
-### 4.5 Kafka Connect: Debezium + Iceberg sink (`kafka-connect/`, `connectors/`)
-
-- Custom image: the Iceberg sink 1.10.1 runtime is resolved from Maven Central with a minimal
-  `pom.xml`; the Debezium 3.3.2 plugin and the Apicurio 3.3.6 Avro converter are downloaded
-  as tarballs.
-- Both connectors use the same converter (`CDC_ENCODING`), so the sink can decode what
-  Debezium writes.
-- Key settings are in `connectors/*.json`.
-- Snippet: route-field routing (`__table` → `bronze.<table>`) and the partition specs.
+### 4.5 Kafka Connect, Debezium and Iceberg sink (`kafka-connect/`, `connectors/`)
+Custom image: Iceberg sink 1.10.1 resolved from Maven Central (`pom.xml`), Debezium 3.3.2 and the Apicurio
+3.3.6 Avro converter. Routing `__table` → `bronze.<table>`; partition specs in `connectors/*.json`.
 
 ### 4.6 MinIO (`minio/`)
+`server http://minio{1...3}/data{1...2}` behind an nginx load balancer; bucket versioning.
+`[TODO: screenshot of mc admin info: 6 drives, EC:3]`
 
-- `server http://minio{1...3}/data{1...2}`, an nginx load balancer, versioning.
-- `[TODO: screenshot of mc admin info: 6 drives, EC:3]`
+### 4.7 Iceberg REST catalog and Trino (`iceberg-rest/`, `trino/`)
+REST catalog extended with the PostgreSQL JDBC driver; namespaces `bronze`, `silver`, `gold`. Trino reads
+Iceberg (native S3) and PostgreSQL through a **standby** for reconciliation queries.
 
-### 4.7 Iceberg REST catalog (`iceberg-rest/`)
+### 4.8 dbt (`dbt/`)
+dbt-core 1.11 + dbt-trino: 4 Silver models (2 incremental merges), 7 Gold models, 22 data tests,
+1 unit test. Snippet: `silver_flights.sql`.
 
-- `apache/iceberg-rest-fixture` extended with the PostgreSQL JDBC driver (JDBC catalog).
-- Namespaces `bronze`, `silver`, `gold`.
+### 4.9 Airflow (`airflow/`)
+Airflow 3.4, Celery: medallion (15 min), analytics report (triggered by the Gold asset), platform
+health (self-healing), Iceberg maintenance (dynamic task mapping); DAG tests. `[TODO: DAG screenshot]`
 
-### 4.8 Trino (`trino/`)
+### 4.10 Dashboard (`dashboard/`)
+Streamlit + Plotly over Silver/Gold: live map (Morocco highlighted), KPIs, hourly traffic by region,
+airports, airlines, routes, emergencies. `[TODO: screenshot]`
 
-- Iceberg connector (REST catalog, native S3 file system).
-- A PostgreSQL connector pointing at a **standby**, for reconciliation queries without loading
-  the primary.
-
-### 4.9 dbt (`dbt/`)
-
-- dbt-core 1.11 with dbt-trino.
-- Silver models: 2 incremental merges and 2 tables. Gold models: 7.
-- 22 data tests and 1 unit test.
-- Snippet: `silver_flights.sql`.
-
-### 4.10 Airflow (`airflow/`)
-
-- Airflow 3.4, Celery executor.
-- 4 DAGs:
-  - medallion
-  - analytics report (data-aware, triggered by an Asset)
-  - platform health (self-healing restart of failed connectors)
-  - Iceberg maintenance (dynamic task mapping)
-- DAG integrity tests.
-- `[TODO: screenshot of the DAG graph and run history]`
-
-### 4.11 Dashboard (`dashboard/`)
-
-- Streamlit + Plotly, reading Silver and Gold through Trino; refreshes every 60 s.
-- Map of aircraft in the last 5 minutes (Morocco highlighted), KPI tiles, hourly traffic by
-  region, busiest Moroccan airports, top airlines, Morocco routes, emergency squawks.
-- `[TODO: screenshot]`
+### 4.11 Observability (`observability/`)
+Prometheus (7 scrape jobs, 11 alert rules), Grafana dashboard provisioned from JSON, postgres-exporter
+with custom queries, kafka-exporter, poller metrics on `:8000` (section 3.7).
 
 ### 4.12 Test dataset, unit tests and integration tests
 
@@ -323,7 +289,26 @@ latency side of the commit-interval trade-off in 3.5). `[TODO: Grafana screensho
 - **Integration tests:**
   - `scripts/smoke-test.sh`: about 20 end-to-end checks across all layers
   - the dbt reconciliation test
-  - failover experiments `[TODO: results table: component stopped → observed behaviour]`
+  - **automated fault-tolerance tests** (`./skypulse.sh fault-test`, see below)
+
+**Fault tolerance: implemented *and* tested.** The test script injects one failure at a time into the
+running platform, checks that the pipeline keeps working, times detection / failover / recovery,
+restores the component and writes a report. Results of our run (simulated traffic, 60 s commit
+interval; `[TODO: replace with the report generated on your machine]`):
+
+| Fault injected | Expected | Observed | Result |
+|---|---|---|---|
+| Stop 1 of 3 Kafka brokers | writes continue (RF=3, min ISR 2) | ISR shrink detected after 3 s; next Iceberg commit 18 s later; ISR full 9 s after restart | PASS |
+| Stop the Connect worker running Debezium | task moves to the other worker | Debezium running on the other worker after 33 s; commits continue | PASS |
+| Stop 1 of 3 MinIO nodes (2 of 6 drives) | reads + writes continue (EC:3) | offline node reported after 70 s; Parquet commit and Trino query succeed; node back after 3 s | PASS |
+| Stop a PostgreSQL standby | primary unaffected | new writes committed on the primary; standby re-streams immediately after restart | PASS |
+| Stop 1 of 2 Trino workers | queries still answered | analytics query answered in 3 s | PASS |
+| Stop 1 of 2 Airflow workers | tasks run on the other worker | DAG run succeeded | PASS |
+| `kill -9` both Connect workers | sink resumes from the offsets in the last Iceberg snapshot | first commit 123 s after the crash; 0 duplicate events in Bronze | PASS |
+| Same crash: Silver layer | no duplicates, Bronze = Silver | dbt 21/21 tests pass; 0 duplicates in Silver | PASS |
+
+Not tested (limitation): loss of the PostgreSQL primary, the Trino coordinator or the Iceberg REST catalog
+(single instances).
 
 ---
 
