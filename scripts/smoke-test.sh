@@ -2,7 +2,10 @@
 # End-to-end integration test of a running SkyPulse stack.
 # Usage: ./scripts/smoke-test.sh      (from the repository root, stack already up)
 set -uo pipefail
+# Git Bash on Windows: stop MSYS from rewriting container paths (/opt/...) passed to docker.exe
+export MSYS_NO_PATHCONV=1
 cd "$(dirname "$0")/.."
+CONNECT_PORT=$(grep -E '^CONNECT_HOST_PORT=' .env 2>/dev/null | cut -d= -f2); CONNECT_PORT=${CONNECT_PORT:-8083}  # host port of Kafka Connect REST
 PASS=0; FAIL=0
 ok()   { echo "  [PASS] $*"; PASS=$((PASS+1)); }
 ko()   { echo "  [FAIL] $*"; FAIL=$((FAIL+1)); }
@@ -30,7 +33,7 @@ check "all partitions fully in sync"      test "$UNDER" -eq 0
 [ "$UNDER" -eq 0 ] || echo "         ($UNDER under-replicated partitions)"
 
 echo "3. Kafka Connect"
-STATUS=$(curl -s "http://localhost:8083/connectors?expand=status")
+STATUS=$(curl -s "http://localhost:${CONNECT_PORT}/connectors?expand=status")
 check "debezium connector RUNNING"        grep -q '"skypulse-postgres-cdc".*"state":"RUNNING"' <<<"$STATUS"
 check "iceberg sink RUNNING"              grep -q '"skypulse-iceberg-sink".*"state":"RUNNING"' <<<"$STATUS"
 check "no FAILED task"                    bash -c "! grep -q FAILED <<<\"\$0\"" "$STATUS"

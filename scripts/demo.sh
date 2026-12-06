@@ -4,7 +4,10 @@
 #        ./scripts/demo.sh 4          (start at scene 4)
 # The stack must already be running (docker compose up -d) for at least ~1 hour.
 set -uo pipefail
+# Git Bash on Windows: stop MSYS from rewriting container paths (/opt/...) passed to docker.exe
+export MSYS_NO_PATHCONV=1
 cd "$(dirname "$0")/.."
+CONNECT_PORT=$(grep -E '^CONNECT_HOST_PORT=' .env 2>/dev/null | cut -d= -f2); CONNECT_PORT=${CONNECT_PORT:-8083}  # host port of Kafka Connect REST
 START=${1:-1}
 BOLD=$'\e[1m'; CYAN=$'\e[36m'; RESET=$'\e[0m'
 
@@ -45,7 +48,7 @@ fi
 if scene 4 "Kafka topics, schemas and connectors"; then
   run "docker compose exec -T kafka1 /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka1:9092 --describe --topic skypulse.public.flights | head -4"
   run "curl -s localhost:8086/apis/registry/v3/search/artifacts | python3 -m json.tool | grep artifactId"
-  run "curl -s 'localhost:8083/connectors?expand=status' | python3 -m json.tool | grep -E '\"(name|state|worker_id)\"'"
+  run "curl -s 'localhost:${CONNECT_PORT}/connectors?expand=status' | python3 -m json.tool | grep -E '\"(name|state|worker_id)\"'"
   echo; echo "Also show: Kafka UI http://localhost:8085 (messages, partitions)"
   pause
 fi

@@ -8,7 +8,10 @@
 #                                                       trino airflow crash
 # Result: reports/fault-tolerance-<timestamp>.md (+ printed summary)
 set -uo pipefail
+# Git Bash on Windows: stop MSYS from rewriting container paths (/opt/...) passed to docker.exe
+export MSYS_NO_PATHCONV=1
 cd "$(dirname "$0")/.."
+CONNECT_PORT=$(grep -E '^CONNECT_HOST_PORT=' .env 2>/dev/null | cut -d= -f2); CONNECT_PORT=${CONNECT_PORT:-8083}  # host port of Kafka Connect REST
 SCENARIOS=${*:-"kafka connect minio replica trino airflow crash"}
 TS=$(date +%Y%m%d_%H%M%S)
 REPORT=reports/fault-tolerance-$TS.md
@@ -39,7 +42,7 @@ new_commit_after() { local c; c=$(latest_commit); [ -n "$c" ] && [ "$c" -gt "$1"
 under_replicated() { kt --describe --under-replicated-partitions | grep -c "Partition:"; }
 isr_full()        { [ "$(under_replicated)" = 0 ]; }
 isr_degraded()    { [ "$(under_replicated)" -gt 0 ]; }
-debezium_worker() { curl -s localhost:8083/connectors/skypulse-postgres-cdc/status 2>/dev/null \
+debezium_worker() { curl -s localhost:${CONNECT_PORT}/connectors/skypulse-postgres-cdc/status 2>/dev/null \
                     | grep -oE '"tasks":\[\{"id":0,"state":"RUNNING","worker_id":"connect[12]' | grep -oE 'connect[12]$'; }
 debezium_on()     { [ "$(docker compose exec -T "$1" wget -qO- localhost:8083/connectors/skypulse-postgres-cdc/status 2>/dev/null \
                     | grep -oE '"tasks":\[\{"id":0,"state":"RUNNING","worker_id":"[a-z0-9]+' | grep -oE 'connect[12]$')" = "$1" ]; }

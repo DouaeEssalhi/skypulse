@@ -55,7 +55,7 @@ CSC5355 project: building a data platform.
 | **Internet access** | Docker Hub and Maven Central (image builds), `raw.githubusercontent.com` (reference data), and `opensky-network.org` (live mode only). |
 | **Free ports** | 5432–5434 (Postgres), 19092/29092/39092 (Kafka), 8083 (Connect), 8085 (Kafka UI), 8086 (schema registry), 9000/9001 (MinIO), 8181 (Iceberg REST), 8080 (Trino), 8088 (Airflow), 8501 (dashboard), 3000 (Grafana), 9090 (Prometheus) |
 | **Optional: OpenSky account** | Needed for live data with a higher rate limit (4000 API credits/day instead of 400). Create an *API client* on your account page to get a client ID and secret. |
-| **Windows users** | Clone with `git config --global core.autocrlf false`. Shell scripts must keep LF line endings (`.gitattributes` enforces this). |
+| **Windows users** | Clone with `git config --global core.autocrlf false`. Shell scripts must keep LF line endings (`.gitattributes` enforces this). Run `./skypulse.sh` from Git Bash. If Windows reserves port 8083 (`netsh interface ipv4 show excludedportrange protocol=tcp`), set `CONNECT_HOST_PORT=18083` in `.env`. |
 
 ---
 
@@ -142,7 +142,7 @@ Check the whole pipeline end to end (wait about 2 minutes after startup):
 | Trino UI | http://localhost:8080 | any user name |
 | MinIO console | http://localhost:9001 | `MINIO_ROOT_USER` / `MINIO_ROOT_PASSWORD` |
 | Kafka UI | http://localhost:8085 | none |
-| Kafka Connect REST | http://localhost:8083/connectors?expand=status | none |
+| Kafka Connect REST | http://localhost:8083/connectors?expand=status (host port: `CONNECT_HOST_PORT`) | none |
 | Schema registry (Apicurio) | http://localhost:8086 (API: `/apis/registry/v3/search/artifacts`) | none |
 | **SkyPulse dashboard** | http://localhost:8501 | none |
 | **Grafana** (observability) | http://localhost:3000 | admin / admin (anonymous viewing enabled) |

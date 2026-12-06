@@ -70,7 +70,6 @@ x-pg-replica: &pg-replica
 
 x-connect: &connect
   image: skypulse/kafka-connect:1.0
-  build: ./kafka-connect
   restart: unless-stopped
   networks: [skypulse]
   mem_limit: 2g
@@ -84,7 +83,6 @@ x-connect: &connect
 
 x-airflow: &airflow
   image: skypulse/airflow:3.4.0
-  build: ./airflow
   restart: unless-stopped
   networks: [skypulse]
   env_file: .env
@@ -255,8 +253,10 @@ services:
   # ----------------------------------------------------- Kafka Connect (2 workers)
   connect1:
     <<: *connect
+    # built once here (not in the shared anchor): parallel builds of one tag deadlock Docker Desktop
+    build: ./kafka-connect
     hostname: connect1
-    ports: ["8083:8083"]
+    ports: ["${CONNECT_HOST_PORT:-8083}:8083"]
     environment:
       BOOTSTRAP_SERVERS: kafka1:9092,kafka2:9092,kafka3:9092
       GROUP_ID: skypulse-connect
@@ -527,6 +527,8 @@ services:
 
   airflow-init:
     <<: *airflow
+    # built once here (not in the shared anchor): parallel builds of one tag deadlock Docker Desktop
+    build: ./airflow
     restart: "no"
     entrypoint: /bin/bash
     command: ["-c", "mkdir -p /opt/airflow/logs && chown -R 50000:0 /opt/airflow/logs /opt/airflow/reports && exec /entrypoint airflow version"]

@@ -4,6 +4,8 @@
 #   Iceberg : Parquet bytes per row in Bronze
 # Run it once with CDC_ENCODING=avro and once with CDC_ENCODING=json (fresh stack each time).
 set -euo pipefail
+# Git Bash on Windows: stop MSYS from rewriting container paths (/opt/...) passed to docker.exe
+export MSYS_NO_PATHCONV=1
 cd "$(dirname "$0")/.."
 BS=kafka1:9092
 echo "CDC_ENCODING=$(grep -E '^CDC_ENCODING=' .env | cut -d= -f2)"

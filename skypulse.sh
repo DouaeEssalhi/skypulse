@@ -11,7 +11,10 @@
 #   ./skypulse.sh logs <service>    follow one component's logs
 #   ./skypulse.sh down [--wipe]     stop everything (--wipe also deletes all data volumes)
 set -uo pipefail
+# Git Bash on Windows: stop MSYS from rewriting container paths (/opt/...) passed to docker.exe
+export MSYS_NO_PATHCONV=1
 cd "$(dirname "$0")"
+CONNECT_PORT=$(grep -E '^CONNECT_HOST_PORT=' .env 2>/dev/null | cut -d= -f2); CONNECT_PORT=${CONNECT_PORT:-8083}  # host port of Kafka Connect REST
 BOLD=$'\e[1m'; GREEN=$'\e[32m'; RED=$'\e[31m'; RESET=$'\e[0m'
 say()  { echo "${BOLD}[skypulse $(date +%H:%M:%S)]${RESET} $*"; }
 fail() { echo "${RED}${BOLD}ERROR:${RESET} $*" >&2; exit 1; }
@@ -51,7 +54,7 @@ ${BOLD}SkyPulse web interfaces${RESET}
   Airflow                   http://localhost:8088     $(grep -E '^AIRFLOW_ADMIN_USER=' .env | cut -d= -f2) / $(grep -E '^AIRFLOW_ADMIN_PASSWORD=' .env | cut -d= -f2)
   Trino                     http://localhost:8080
   Kafka UI                  http://localhost:8085
-  Kafka Connect REST        http://localhost:8083/connectors?expand=status
+  Kafka Connect REST        http://localhost:${CONNECT_PORT}/connectors?expand=status
   Schema registry           http://localhost:8086
   MinIO console             http://localhost:9001
   Iceberg REST catalog      http://localhost:8181/v1/namespaces
@@ -85,7 +88,7 @@ case "${1:-help}" in
     ;;
   status)
     docker compose ps --format 'table {{.Service}}\t{{.Status}}'
-    echo; curl -s "localhost:8083/connectors?expand=status" | grep -oE '"name":"skypulse[^"]*"|"state":"[A-Z]+"' | paste - - - - | head
+    echo; curl -s "localhost:${CONNECT_PORT}/connectors?expand=status" | grep -oE '"name":"skypulse[^"]*"|"state":"[A-Z]+"' | paste - - - - | head
     echo; ./scripts/smoke-test.sh | tail -3
     ;;
   test)
