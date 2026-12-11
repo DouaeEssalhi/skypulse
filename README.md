@@ -11,8 +11,6 @@ CSC5355 project: building a data platform.
 
 ---
 
-> **New to the project?** Follow [`docs/DEMO-GUIDE.md`](docs/DEMO-GUIDE.md): install, configure, run and record the demo, step by step.
-
 ## 1. Architecture
 
 ```
@@ -240,7 +238,7 @@ docker compose exec airflow-scheduler bash -c 'cd /opt/airflow/dbt && $DBT_BIN c
 ./scripts/demo.sh
 ```
 
-It runs the scenes of `docs/video-script.md` one by one (prints date, time and hostname before
+It runs the demo scenes one by one (prints date, time and hostname before
 each scene, pauses between steps). Start at a given scene with `./scripts/demo.sh 4`.
 
 ---
