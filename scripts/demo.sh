@@ -23,6 +23,9 @@ pause() { echo; read -r -p "${CYAN}-- press Enter for the next step --${RESET}" 
 psql_p() { docker compose exec -T pg-primary psql -U skypulse -d skypulse -c "$1"; }
 psql_r() { docker compose exec -T pg-replica1 psql -U skypulse -d skypulse -c "$1"; }
 sql()    { docker compose exec -T trino trino --output-format ALIGNED --execute "$1" 2>/dev/null; }
+# pretty-print JSON if a Python is available (Git Bash on Windows often has none), else print raw
+PY=""; for c in python3 python; do if command -v "$c" >/dev/null 2>&1 && "$c" -c "" >/dev/null 2>&1; then PY=$c; break; fi; done
+pretty() { if [ -n "$PY" ]; then "$PY" -m json.tool; else cat; echo; fi; }
 
 if scene 1 "Platform overview"; then
   run "docker version --format 'Docker {{.Server.Version}}'"
@@ -47,8 +50,8 @@ fi
 
 if scene 4 "Kafka topics, schemas and connectors"; then
   run "docker compose exec -T kafka1 /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka1:9092 --describe --topic skypulse.public.flights | head -4"
-  run "curl -s localhost:8086/apis/registry/v3/search/artifacts | python3 -m json.tool | grep artifactId"
-  run "curl -s 'localhost:${CONNECT_PORT}/connectors?expand=status' | python3 -m json.tool | grep -E '\"(name|state|worker_id)\"'"
+  run "curl -s localhost:8086/apis/registry/v3/search/artifacts | pretty | grep -oE '\"artifactId\": ?\"[^\"]+\"'"
+  run "curl -s 'localhost:${CONNECT_PORT}/connectors?expand=status' | pretty | grep -oE '\"(name|state|worker_id)\": ?\"[^\"]+\"'"
   echo; echo "Also show: Kafka UI http://localhost:8085 (messages, partitions)"
   pause
 fi
@@ -81,7 +84,10 @@ if scene 8 "Medallion: dbt on Trino, orchestrated by Airflow"; then
   pause
 fi
 
-if scene 9 "Analytics over different periods"; then
+if scene 9 "Analytics over different periods (Trino)"; then
+  echo "Trino is the processing engine: dbt builds Silver/Gold on it and all analytics run on it."
+  run "sql \"SELECT node_id, coordinator, node_version, state FROM system.runtime.nodes\""
+  echo; echo "Also show: Trino web UI http://localhost:8080 (any user name): 3 nodes, finished queries incl. dbt's"
   run "sql \"SELECT period, flights, aircraft, airlines, landed, avg_duration_min, morocco_flights FROM iceberg.gold.kpi_periods ORDER BY sort_order\""
   run "sql \"SELECT * FROM iceberg.gold.morocco_daily ORDER BY day DESC LIMIT 7\""
   run "sql \"SELECT '15 min ago' AS version, count(*) AS bronze_rows FROM iceberg.bronze.live_positions FOR TIMESTAMP AS OF current_timestamp - INTERVAL '15' MINUTE UNION ALL SELECT 'now', count(*) FROM iceberg.bronze.live_positions\""

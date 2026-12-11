@@ -30,7 +30,7 @@
 | 6 | 7:00–8:00 | A | Fault tolerance + observability | Grafana (http://localhost:3000) side by side with the terminal; run `./scripts/fault-tolerance-test.sh kafka connect`: the broker count drops to 2, under-replicated partitions appear, Debezium fails over, then everything returns to green. Show the generated `reports/fault-tolerance-*.md` table. |
 | 7 | 8:00–9:00 | B | Storage | MinIO console: `warehouse/bronze/live_positions/data/last_contact_hour=.../*.parquet`, `metadata/`. `mc admin info` (6 drives, EC:3). |
 | 8 | 9:00–10:30 | B | Medallion + dbt | Airflow UI: `skypulse_medallion` graph and run history; task log with dbt output (models + 22 tests + unit test passing). Trino: Bronze vs. Silver lineage for one flight (`queries/03_cdc_lineage.sql`). |
-| 9 | 10:30–12:30 | B | Analytics over periods | `queries/01_analytics_periods.sql`: KPIs 1h/24h/7d/30d, Morocco daily summary, busiest Moroccan airports, routes. Time travel (`queries/02_iceberg_features.sql`). `reports/latest.md` written by the data-aware report DAG. |
+| 9 | 10:30–12:30 | B | Trino + analytics over periods | Trino web UI (http://localhost:8080): 3 active nodes, the finished-query list (dbt's queries). `system.runtime.nodes` in the terminal. Then `queries/01_analytics_periods.sql`: KPIs 1h/24h/7d/30d, Morocco daily summary, busiest Moroccan airports, routes. Time travel (`queries/02_iceberg_features.sql`). `reports/latest.md` written by the data-aware report DAG. |
 | 10 | 12:30–13:30 | Both | Wrap-up | Tests (`pytest`, dbt, DAG tests, smoke test), limitations, what you'd do next |
 
 **Tips:**

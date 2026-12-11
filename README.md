@@ -11,6 +11,8 @@ CSC5355 project: building a data platform.
 
 ---
 
+> **New to the project?** Follow [`docs/DEMO-GUIDE.md`](docs/DEMO-GUIDE.md): install, configure, run and record the demo, step by step.
+
 ## 1. Architecture
 
 ```
